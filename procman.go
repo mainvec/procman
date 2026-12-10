@@ -35,6 +35,9 @@ var (
 	// ErrStopSignalUnsupported indicates that WithStopSignal was used on a
 	// platform where the graceful stop signal cannot be chosen.
 	ErrStopSignalUnsupported = errors.New("stop signal cannot be configured on this platform")
+	// ErrStatsUnsupported indicates that ExecCmd.Stats is not supported on the
+	// current platform.
+	ErrStatsUnsupported = errors.New("process stats are unsupported on this platform")
 )
 
 // ExecCmdOption configures a command managed by Procman.

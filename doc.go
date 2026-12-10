@@ -40,4 +40,12 @@
 // Shutdown can still reach them, and WithOrphanCleanup stops them as soon as
 // the direct child exits on its own. A tree observed empty is never signalled
 // again, because its identifiers may since have been reused.
+//
+// # Resource stats
+//
+// ExecCmd.Stats returns point-in-time memory, CPU time, and live process count
+// summed across a command's process tree on macOS, Linux, and Windows without
+// CGo or subprocesses. It returns ErrExecCmdNotStarted before Start, tracks
+// leftover descendants until TreeDone, and returns zero stats once TreeDone has
+// closed so recycled PIDs are never inspected.
 package procman
