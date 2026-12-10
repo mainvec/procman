@@ -12,6 +12,7 @@ func TestProcmanDefaultExecCmdOptions(t *testing.T) {
 			WithGracePeriod(5*time.Second),
 			WithProcessTreeTermination(),
 			WithParentDeathCleanupIfSupported(),
+			WithHideWindow(),
 		),
 	)
 	if err != nil {
@@ -27,6 +28,9 @@ func TestProcmanDefaultExecCmdOptions(t *testing.T) {
 	}
 	if !cmd.processTreeTermination {
 		t.Fatal("expected process-tree termination default")
+	}
+	if !cmd.hideWindow {
+		t.Fatal("expected hide-window default")
 	}
 	if cmd.parentDeathCleanup != SupportsParentDeathCleanup() {
 		t.Fatalf("parent-death cleanup = %v, support = %v",

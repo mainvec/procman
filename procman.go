@@ -38,6 +38,12 @@ var (
 	// ErrStatsUnsupported indicates that ExecCmd.Stats is not supported on the
 	// current platform.
 	ErrStatsUnsupported = errors.New("process stats are unsupported on this platform")
+
+	// errGracefulSignalUnavailable is returned by gracefulSignal on platforms
+	// where no graceful signal can be delivered to the child (for example, a
+	// Windows child or host with no shared console). stopRunning falls back to
+	// forceKill and returns nil when termination succeeds.
+	errGracefulSignalUnavailable = errors.New("graceful signal unavailable")
 )
 
 // ExecCmdOption configures a command managed by Procman.
@@ -49,6 +55,7 @@ type execCmdOptions struct {
 	parentDeathCleanup     bool
 	orphanCleanup          bool
 	autoRemove             bool
+	hideWindow             bool
 	stopSignal             syscall.Signal
 	onStart                func(*ExecCmd)
 	onExit                 func(*ExecCmd, error)
@@ -122,6 +129,23 @@ func WithOrphanCleanup() ExecCmdOption {
 func WithAutoRemove() ExecCmdOption {
 	return func(o *execCmdOptions) error {
 		o.autoRemove = true
+		return nil
+	}
+}
+
+// WithHideWindow prevents Windows from opening a visible console window when
+// starting the child process by setting SysProcAttr.HideWindow and ORing
+// CREATE_NO_WINDOW into SysProcAttr.CreationFlags. Because a child started with
+// CREATE_NO_WINDOW does not share the parent's console, Stop falls back to
+// forced termination (Job Object termination with WithProcessTreeTermination,
+// or Process.Kill otherwise) instead of sending CTRL_BREAK_EVENT.
+//
+// It is opt-in so console-hosted callers keep console inheritance and graceful
+// CTRL_BREAK_EVENT shutdown unless requested. On non-Windows platforms it is a
+// no-op.
+func WithHideWindow() ExecCmdOption {
+	return func(o *execCmdOptions) error {
+		o.hideWindow = true
 		return nil
 	}
 }
@@ -285,6 +309,7 @@ type ExecCmd struct {
 	parentDeathCleanup     bool
 	orphanCleanup          bool
 	autoRemove             bool
+	hideWindow             bool
 	stopSignal             syscall.Signal
 	// removed is set once the command has left the registry. A removed command
 	// that never started cannot start: nothing would be able to stop it.
@@ -458,6 +483,7 @@ func (p *Procman) NewExecCmdFromCmd(cmd *exec.Cmd, opts ...ExecCmdOption) (*Exec
 		parentDeathCleanup:     o.parentDeathCleanup,
 		orphanCleanup:          o.orphanCleanup,
 		autoRemove:             o.autoRemove,
+		hideWindow:             o.hideWindow,
 		stopSignal:             o.stopSignal,
 		gracePeriod:            o.gracePeriod,
 		onStart:                o.onStart,
@@ -964,9 +990,18 @@ func (c *ExecCmd) stopRunning(doneChan chan struct{}, gracePeriod time.Duration)
 	if signalErr != nil {
 		killErr := forceKill(c)
 		if killErr != nil {
+			if errors.Is(signalErr, errGracefulSignalUnavailable) {
+				return killErr
+			}
 			return errors.Join(signalErr, killErr)
 		}
 		<-doneChan
+		if errors.Is(signalErr, errGracefulSignalUnavailable) {
+			if gracePeriod > 0 {
+				<-c.treeDone
+			}
+			return nil
+		}
 		return signalErr
 	}
 	if gracePeriod <= 0 {

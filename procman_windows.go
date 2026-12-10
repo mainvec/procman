@@ -19,7 +19,14 @@ type platformState struct {
 	// resume is set when procman, not the caller, created the child suspended,
 	// and so must resume it once it is in its Job Object.
 	resume bool
+	// noConsole is set when the child was configured so that it does not share
+	// the parent's console (WithHideWindow or CREATE_NO_WINDOW /
+	// DETACHED_PROCESS / CREATE_NEW_CONSOLE), meaning CTRL_BREAK_EVENT cannot
+	// reach it.
+	noConsole bool
 }
+
+const noConsoleCreationFlags = windows.CREATE_NO_WINDOW | windows.DETACHED_PROCESS | windows.CREATE_NEW_CONSOLE
 
 // SupportsParentDeathCleanup reports whether native parent-death cleanup is
 // available on the current platform.
@@ -32,6 +39,14 @@ func prepareExecCmd(child *ExecCmd) error {
 		child.cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
 	child.cmd.SysProcAttr.CreationFlags |= windows.CREATE_NEW_PROCESS_GROUP
+	if child.hideWindow {
+		child.cmd.SysProcAttr.HideWindow = true
+		child.cmd.SysProcAttr.CreationFlags |= windows.CREATE_NO_WINDOW
+	}
+	noConsole := child.hideWindow || child.cmd.SysProcAttr.CreationFlags&noConsoleCreationFlags != 0
+	child.platform.mu.Lock()
+	child.platform.noConsole = noConsole
+	child.platform.mu.Unlock()
 	if !child.processTreeTermination && !child.parentDeathCleanup {
 		return nil
 	}
@@ -155,9 +170,27 @@ func cleanupExecCmd(child *ExecCmd) {
 }
 
 func gracefulSignal(child *ExecCmd) error {
+	child.platform.mu.Lock()
+	noConsole := child.platform.noConsole
+	child.platform.mu.Unlock()
+	if noConsole {
+		return errGracefulSignalUnavailable
+	}
 	// CTRL_BREAK_EVENT to the child's process group (PID == group ID with CREATE_NEW_PROCESS_GROUP).
 	err := windows.GenerateConsoleCtrlEvent(windows.CTRL_BREAK_EVENT, uint32(child.cmd.Process.Pid))
+	if isNoConsoleError(err) {
+		return errGracefulSignalUnavailable
+	}
 	return err
+}
+
+// isNoConsoleError reports whether a GenerateConsoleCtrlEvent error indicates
+// that the parent and child do not share a console (for example, a GUI host or
+// Windows Service without a console, or a child created without one).
+func isNoConsoleError(err error) bool {
+	return errors.Is(err, windows.ERROR_INVALID_HANDLE) ||
+		errors.Is(err, windows.ERROR_INVALID_PARAMETER) ||
+		errors.Is(err, windows.ERROR_GEN_FAILURE)
 }
 
 func forceKill(child *ExecCmd) error {
