@@ -12,6 +12,9 @@
 // opt-in capabilities with platform-specific implementations. Use
 // SupportsParentDeathCleanup before requiring native parent-death cleanup, or
 // use WithParentDeathCleanupIfSupported for best-effort portable behavior.
+// On Windows, WithHideWindow suppresses visible console windows for child
+// processes (a no-op on non-Windows), and Stop falls back cleanly to forced
+// termination when parent and child do not share a console.
 //
 // # Learning that a command has ended
 //

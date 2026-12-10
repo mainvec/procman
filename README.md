@@ -501,8 +501,23 @@ sets `CREATE_SUSPENDED` itself, procman assigns the job but leaves resuming
 to the caller.
 
 Windows graceful shutdown requires a console process that handles
-`CTRL_BREAK_EVENT`. GUI applications, Windows services, and detached processes
-need application-specific shutdown mechanisms.
+`CTRL_BREAK_EVENT` and shares a console with the parent. GUI applications
+(`-ldflags="-H windowsgui"`), Windows services, and detached processes have no
+shared console:
+
+- Use `WithHideWindow()` (per command or via `WithDefaultExecCmdOptions`) to
+  prevent Windows from opening a visible console window for child processes. It
+  sets `SysProcAttr.HideWindow = true` and ORs `CREATE_NO_WINDOW` into
+  `SysProcAttr.CreationFlags` (preserving existing fields) and is a no-op on
+  non-Windows platforms.
+- When no shared console is available — because `WithHideWindow()` or
+  `CREATE_NO_WINDOW` / `DETACHED_PROCESS` / `CREATE_NEW_CONSOLE` was used, or
+  because the parent has no console and `GenerateConsoleCtrlEvent` fails
+  accordingly — `Stop` falls back to forced termination (Job Object termination
+  with `WithProcessTreeTermination`, or `Process.Kill` otherwise) and returns
+  `nil` once termination succeeds. Applications that need graceful shutdown
+  without a shared console should use an application-specific mechanism (such as
+  an HTTP endpoint or control pipe).
 
 ## Current limitations
 
