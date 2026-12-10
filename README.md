@@ -227,6 +227,42 @@ Available state methods:
 - `ExitedAt()` returns when reaping and platform cleanup completed, or the zero
 	time before that.
 - `GetProcessState()` exposes `*os.ProcessState` after the process is reaped.
+- `Stats()` returns a point-in-time `ProcessStats` snapshot across the command's
+	live process tree.
+
+## Process-tree resource stats
+
+`Stats` samples live memory, CPU time, and process count summed across the
+direct child and its live descendants, using native OS APIs with `CGO_ENABLED=0`
+and no subprocesses:
+
+```go
+stats, err := cmd.Stats()
+if err != nil {
+	log.Printf("stats failed: %v", err)
+}
+log.Printf("procs=%d mem=%d rss=%d cpu=%v",
+	stats.ProcessCount, stats.MemoryBytes, stats.RSSBytes, stats.CPUTime)
+```
+
+`ProcessStats` reports:
+
+- `MemoryBytes`: OS physical memory footprint summed across the tree — on macOS,
+  `max(ri_phys_footprint, ri_resident_size)` per process (capturing both Metal
+  unified GPU buffers and clean `mmap`-backed files); on Linux, PSS from
+  `/proc/<pid>/smaps_rollup` (falling back to RSS); on Windows,
+  `WorkingSetSize`.
+- `RSSBytes`: resident set size summed across the tree.
+- `CPUTime`: cumulative user + system CPU time across the tree (diff across a
+  sampling interval to compute CPU%).
+- `ProcessCount`: number of live processes currently in the tree.
+
+`Stats` returns `procman.ErrExecCmdNotStarted` before `Start` succeeds. Between
+`Done` and `TreeDone`, it continues reporting tracked descendants left behind by
+a `WithProcessTreeTermination` command. Once `TreeDone` closes, `Stats` returns
+a zero `ProcessStats` and a `nil` error without querying the OS, so recycled
+PIDs are never inspected. On platforms without a stats implementation it returns
+`procman.ErrStatsUnsupported`.
 
 ## Stopping processes
 
